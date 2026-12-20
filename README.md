@@ -236,6 +236,11 @@ An item the server could not identify is reported as `needs_review`.
 be decided in its web UI; the command prints a warning naming them.
 
 Directories are walked recursively; hidden files and directories are skipped.
+Files DroppedNeedle cannot import as audio (or `.zip` archives, which it
+unpacks) are skipped locally too, so cover art, logs, cue sheets and playlists
+are not sent. DroppedNeedle rejects upload requests carrying 25 or more files, so larger
+selections are uploaded in batches of 24 files, with one drop import job per
+batch.
 
 Flags:
 

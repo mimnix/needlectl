@@ -23,6 +23,12 @@ workflow publishes on GitHub.
   owned playlist over an editable shared one with the same name, and ignore
   read-only shared playlists. `playlist import` refuses ambiguous editable names
   instead of picking the first match.
+- `import upload` splits selections of 25 or more files into batches of 24
+  files, because DroppedNeedle rejects upload requests with 25 or more files.
+  Each batch becomes its own drop import job.
+- `import upload` skips non-audio files (cover art, logs, cue sheets, playlists
+  and other extras) before sending anything to DroppedNeedle, which rejects an
+  upload containing an unsupported file name. `.zip` archives remain uploadable.
 
 ## [0.1.0] - 2026-11-19
 
