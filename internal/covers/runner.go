@@ -101,7 +101,7 @@ func (r *Runner) runAll(ctx context.Context, library map[string]api.LibraryTrack
 
 	var results []Result
 	for _, summary := range summaries {
-		if !summary.IsOwner || summary.IsRedacted || strings.TrimSpace(summary.Name) == "" {
+		if !summary.IsOwner || !summary.Editable() || summary.IsRedacted || strings.TrimSpace(summary.Name) == "" {
 			continue
 		}
 		detail, err := r.API.GetPlaylist(ctx, summary.ID)
@@ -184,16 +184,7 @@ func (r *Runner) playlistID(ctx context.Context, target Target) (string, error) 
 		return "", fmt.Errorf("list playlists: %w", err)
 	}
 
-	var matches []api.PlaylistSummary
-	for _, summary := range summaries {
-		candidate := strings.TrimSpace(summary.Name)
-		if candidate == "" {
-			continue // redacted playlist: no name visible
-		}
-		if strings.EqualFold(candidate, name) {
-			matches = append(matches, summary)
-		}
-	}
+	matches := api.EditablePlaylists(summaries, name)
 
 	switch len(matches) {
 	case 0:

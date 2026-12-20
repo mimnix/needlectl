@@ -43,25 +43,20 @@ type tagRename struct {
 	Warning string // printed before the confirmation prompt
 }
 
-// loadTagEditor reads the tag editor of a library track. DroppedNeedle refuses
-// to stage metadata edits until the album's MusicBrainz identity has been
-// accepted, so that case is reported with the album's identity state.
+// loadTagEditor reads the tag editor of a library track. DroppedNeedle v3.4+
+// also edits albums without an accepted MusicBrainz identity from the file's
+// local tags, so the identity is not refused here; the server still decides
+// whether the staged edit is eligible.
 func loadTagEditor(cmd *cobra.Command, printer *output.Printer, client *api.Client, subject, trackID string) (*api.TagEditor, error) {
 	printer.Step("Reading the tag editor for %s", subject)
 	editor, err := client.GetTagEditor(cmd.Context(), trackID)
 	if err != nil {
 		return nil, fmt.Errorf("read tag editor: %w", err)
 	}
-	if editor.AcceptedIdentity {
-		return editor, nil
+	if !editor.AcceptedIdentity {
+		printer.Info("no accepted MusicBrainz identity; editing from the file's local tags")
 	}
-
-	detail, detailErr := client.GetLibraryAlbum(cmd.Context(), editor.LocalAlbumID)
-	if detailErr != nil {
-		printer.Warn("could not read the album identity state: %v", detailErr)
-		detail = nil
-	}
-	return nil, renameRefusedError(subject, editor, detail)
+	return editor, nil
 }
 
 // editTagField stages a rename, verifies the staged preview, confirms it and
@@ -102,6 +97,9 @@ func editTagField(cmd *cobra.Command, printer *output.Printer, client *api.Clien
 	}
 	if blocker := previewBlocker(preview); blocker != nil {
 		discardPreview(cmd, client, printer, ref.JobID, preview)
+		if rename.Editor != nil && !rename.Editor.AcceptedIdentity {
+			return fmt.Errorf("%w (DroppedNeedle before v3.4 requires an accepted MusicBrainz identity for tag edits)", blocker)
+		}
 		return blocker
 	}
 
@@ -232,38 +230,6 @@ func previewBlocker(preview *api.ManagementPreview) error {
 		return fmt.Errorf("the staged preview is not ready to apply (%s)", state)
 	}
 	return nil
-}
-
-// renameRefusedError explains why the tag editor refuses metadata edits. The
-// album's identity state is included when it could be read, because that names
-// the review the user has to resolve first.
-func renameRefusedError(subject string, editor *api.TagEditor, detail *api.LibraryAlbum) error {
-	reason := "IDENTITY_NOT_ACCEPTED"
-	if editor != nil && editor.IdentityReason != nil && strings.TrimSpace(*editor.IdentityReason) != "" {
-		reason = strings.TrimSpace(*editor.IdentityReason)
-	}
-	if detail != nil {
-		if summary := identitySummary(*detail); summary != "" {
-			reason = reason + " · " + summary
-		}
-	}
-	return fmt.Errorf("%s cannot be renamed: its MusicBrainz identity has not been accepted (%s); resolve the album's identity in DroppedNeedle first, then re-run this command",
-		subject, reason)
-}
-
-// identitySummary renders the album identity fields that explain a refusal.
-func identitySummary(album api.LibraryAlbum) string {
-	parts := make([]string, 0, 3)
-	if album.IdentityState != "" {
-		parts = append(parts, "state "+album.IdentityState)
-	}
-	if album.ManagementHold != nil && strings.TrimSpace(album.ManagementHold.Kind) != "" {
-		parts = append(parts, "management "+strings.TrimSpace(album.ManagementHold.Kind))
-	}
-	if album.PendingReviewID != nil && strings.TrimSpace(*album.PendingReviewID) != "" {
-		parts = append(parts, "review "+strings.TrimSpace(*album.PendingReviewID))
-	}
-	return strings.Join(parts, " · ")
 }
 
 func printTagRenamePreview(printer *output.Printer, rename tagRename, ref *api.PreviewRef) {

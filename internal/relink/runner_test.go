@@ -35,7 +35,7 @@ func (f *fakeAPI) seedPlaylist(name string, tracks ...api.PlaylistTrack) string 
 	detail := &api.PlaylistDetail{ID: id, Name: name, Tracks: tracks}
 	f.reindex(detail)
 	f.details[id] = detail
-	f.playlists = append(f.playlists, api.PlaylistSummary{ID: id, Name: name, TrackCount: len(tracks)})
+	f.playlists = append(f.playlists, api.PlaylistSummary{ID: id, Name: name, TrackCount: len(tracks), IsOwner: true})
 	return id
 }
 
@@ -355,5 +355,29 @@ func TestRunnerIsIdempotent(t *testing.T) {
 	}
 	if result.Playable != 1 || result.PlayableAfter != 1 {
 		t.Errorf("playable/after = %d/%d, want 1/1", result.Playable, result.PlayableAfter)
+	}
+}
+
+func TestPlaylistIDPrefersOwnedAndIgnoresReadOnlySharedPlaylists(t *testing.T) {
+	apiFake := newFakeAPI()
+	canEdit, readOnly := true, false
+	apiFake.playlists = []api.PlaylistSummary{
+		{ID: "shared-readonly", Name: "Anime", CanEdit: &readOnly},
+		{ID: "shared-edit", Name: "Anime", CanEdit: &canEdit},
+		{ID: "owned", Name: "Anime", IsOwner: true},
+	}
+	runner := &Runner{API: apiFake}
+
+	got, err := runner.playlistID(context.Background(), Target{Name: "Anime"})
+	if err != nil {
+		t.Fatalf("playlistID returned error: %v", err)
+	}
+	if got != "owned" {
+		t.Errorf("playlistID = %q, want the owned playlist", got)
+	}
+
+	apiFake.playlists = []api.PlaylistSummary{{ID: "shared-readonly", Name: "Anime", CanEdit: &readOnly}}
+	if _, err := runner.playlistID(context.Background(), Target{Name: "Anime"}); err == nil {
+		t.Fatal("playlistID selected a read-only shared playlist")
 	}
 }

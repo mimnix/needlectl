@@ -274,3 +274,43 @@ func TestRunnerRejectsAmbiguousNames(t *testing.T) {
 func strPtr(value string) *string { return &value }
 
 func intPtr(value int) *int { return &value }
+
+func TestPlaylistIDPrefersOwnedAndIgnoresReadOnlySharedPlaylists(t *testing.T) {
+	canEdit, readOnly := true, false
+	runner := &Runner{API: &fakeAPI{playlists: []api.PlaylistSummary{
+		{ID: "shared-readonly", Name: "Anime", CanEdit: &readOnly},
+		{ID: "shared-edit", Name: "Anime", CanEdit: &canEdit},
+		{ID: "owned", Name: "Anime", IsOwner: true},
+	}}}
+
+	got, err := runner.playlistID(context.Background(), Target{Name: "Anime"})
+	if err != nil {
+		t.Fatalf("playlistID returned error: %v", err)
+	}
+	if got != "owned" {
+		t.Errorf("playlistID = %q, want the owned playlist", got)
+	}
+
+	runner.API = &fakeAPI{playlists: []api.PlaylistSummary{
+		{ID: "shared-readonly", Name: "Anime", CanEdit: &readOnly},
+	}}
+	if _, err := runner.playlistID(context.Background(), Target{Name: "Anime"}); err == nil {
+		t.Fatal("playlistID selected a read-only shared playlist")
+	}
+}
+
+func TestRunnerAllSkipsOwnedPlaylistsThatCannotBeEdited(t *testing.T) {
+	fake := testFakeAPI()
+	readOnly := false
+	fake.playlists = append(fake.playlists, api.PlaylistSummary{
+		ID: "pl-3", Name: "Discover", IsOwner: true, CanEdit: &readOnly,
+	})
+
+	results, err := (&Runner{API: fake, All: true, DryRun: true}).Run(context.Background(), Target{})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	if len(results) != 1 || results[0].PlaylistID != "pl-1" {
+		t.Fatalf("results = %+v, want only the editable owned playlist", results)
+	}
+}

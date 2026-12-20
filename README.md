@@ -164,9 +164,10 @@ If there is no interactive terminal (for example in CI), provide
 
 ### `needlectl playlist import <playlist.csv>`
 
-Imports the CSV into a DroppedNeedle playlist. The playlist is found by name and
-created if it does not exist; the name defaults to the CSV file name without its
-extension.
+Imports the CSV into a DroppedNeedle playlist. The playlist is found by name
+among playlists you can edit — preferring one you own when a shared playlist has
+the same name — and created if it does not exist; the name defaults to the CSV
+file name without its extension.
 
 ```
 $ needlectl playlist import "My Spotify Library.csv" --name Anime
@@ -370,10 +371,9 @@ Flags:
 > tags of the album's tracks. That is why the change is always confirmed and why
 > `--dry-run` stages a real preview before discarding it.
 
-If the new name equals the current one the command is a no-op. If the album's
-identity has not been accepted yet, the command refuses **before staging anything**
-and names the album's identity state, identification status and review — those
-have to be resolved in DroppedNeedle first. If the staged preview comes back
+If the new name equals the current one the command is a no-op. DroppedNeedle
+v3.4+ also edits albums with no accepted MusicBrainz identity, using the file's
+local tags; older servers refuse those previews. If the staged preview comes back
 stale, expired or not ready, nothing is applied and the reason is reported.
 
 ### `needlectl track delete <track>`
@@ -506,9 +506,9 @@ Flags:
 | `-y, --yes` | `false` | Do not ask for confirmation (required in non-interactive sessions). |
 | `--dry-run` | `false` | Stage and validate the preview, then discard it without applying. |
 
-If the new title equals the current one the command is a no-op. The album's
-MusicBrainz identity must already be accepted — the same gate as `album rename` —
-and the refusal names the album state and review to resolve.
+If the new title equals the current one the command is a no-op. Like `album
+rename`, DroppedNeedle v3.4+ can edit an unmatched album from its local tags;
+older servers require the album's MusicBrainz identity to be accepted.
 
 ### `needlectl playlist relink <playlist>`
 
@@ -516,6 +516,9 @@ Scans the tracks of an existing playlist and links the ones that cannot be playe
 yet to files of the native DroppedNeedle library. This is useful when a playlist
 was imported before its tracks were available, or when a library scan brought in
 files that were missing earlier.
+
+When a playlist is given by name, only playlists you can edit are considered, and
+an owned playlist wins over a shared one with the same name.
 
 Only entries with **no source at all** (`library_file_id`, `track_source_id` and
 `source_type` all empty) are considered. Entries that already play — through the
@@ -676,6 +679,9 @@ Flags:
 
 Repairs the album artwork shown on a playlist's tracks.
 
+When a playlist is given by name, only playlists you can edit are considered, and
+an owned playlist wins over a shared one with the same name.
+
 DroppedNeedle stores a cover URL on every playlist entry and never derives one
 from the linked library file. Entries added while the album had no artwork, or
 linked with an older needlectl that used the local album id, keep showing no
@@ -705,20 +711,23 @@ $ needlectl playlist repair-covers Anime --dry-run
   unchanged:   24
 ```
 
-Run it without `--dry-run` to apply the repairs. `--all-playlists` repairs every playlist
-you own and prints one line per playlist.
+Run it without `--dry-run` to apply the repairs. `--all-playlists` repairs every
+playlist you own that you can edit and prints one line per playlist.
 
 Flags:
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--id` | `false` | Treat the argument as an exact playlist id instead of a name. |
-| `--all-playlists` | `false` | Repair every playlist you own. Cannot be combined with a playlist argument. |
+| `--all-playlists` | `false` | Repair every playlist you own that you can edit. Cannot be combined with a playlist argument. |
 | `--dry-run` | `false` | Show what would be repaired without modifying any playlist. |
 
 ### `needlectl playlist request <playlist>`
 
 Requests the missing tracks of a playlist.
+
+When a playlist is given by name, only playlists you can edit are considered, and
+an owned playlist wins over a shared one with the same name.
 
 Playlist rows usually carry no MusicBrainz ids, so each unplayable entry is
 grouped by artist and album and the album is resolved through DroppedNeedle's
@@ -809,7 +818,8 @@ Track name,Artist name,Album,Track number,Duration (ms)
 2. **Authenticate** with the credentials from `~/.needlectl.conf`.
 3. **Load the library** (`GET /api/v3/library/tracks`, cursor-paginated) and build a
    match index.
-4. **Resolve the playlist** by name, creating it if needed.
+4. **Resolve the playlist** by name among the editable playlists, creating it if
+   needed.
 5. **Build a plan** (a pure diff, no side effects) between the CSV rows and the
    playlist's current entries.
 6. **Add** new entries. A row matched to the library is added with
@@ -902,7 +912,7 @@ Endpoints used, all under `/api/v3`:
 | `DELETE /library/tracks/{id}?expected_revision=&delete_file=` | Remove a single track; `delete_file=false` keeps the file on disk |
 | `GET /library/albums/{id}/tracks?limit=&offset=` | Album track list (used to open the tag editor) |
 | `GET /library/management/tracks/{id}/tag-editor` | Editable metadata fields, scopes and revisions |
-| `POST /library/management/tag-edit-previews` | Stage a metadata edit (`local_track_id`, `mode`, `fields`, `expected_settings_revision`, `expected_policy_revision`, `idempotency_key`) |
+| `POST /library/management/tag-edits` | Stage a metadata edit (`local_track_id`, `mode`, `fields`, `expected_settings_revision`, `expected_policy_revision`, `idempotency_key`); falls back to the pre-v3.4 `/library/management/tag-edit-previews` route when the server lacks it |
 | `GET /library/management/previews/{id}` | Staged preview state (`ready_for_confirmation`, `operation_row_revision`) |
 | `POST /library/management/previews/{id}/apply` | Apply a preview (`preview_token`, `expected_operation_row_revision`, `idempotency_key`, `confirmation`) |
 | `POST /library/management/previews/{id}/discard` | Abandon a staged preview (`expected_operation_row_revision`) |
@@ -1066,8 +1076,8 @@ client is tested with `httptest` and each runner with an in-memory fake API.
 | `--id cannot be combined with --artist, --album, --track or --disc` | `--id` skips the lookup, so the narrowing flags would be silently ignored. Pass one or the other. |
 | `the staged preview is stale: …` | The album or the management settings changed between reading the tag editor and applying. Re-run `album rename`. |
 | `the staged preview expired — run the command again` | Previews have a lifetime. Re-run `album rename` to stage a fresh one. |
-| `the staged preview is not ready to apply (…)` | The server is still validating, or found no eligible files. Nothing was applied; check the instance's library management status. |
-| `album …` / `track …` `cannot be renamed: its MusicBrainz identity has not been accepted (…)` | DroppedNeedle only allows metadata edits on albums whose identity is accepted, and a track's edits depend on its album. The message names the album state, the identification status and the review. Resolve that review first (accept the candidate, retry identification, keep-tagged, or `reidentify` the album), or tag the files with MusicBrainz ids and rescan. Nothing was staged. |
+| `the staged preview is not ready to apply (…)` | The server is still validating, found no eligible files, or is too old to edit an album without an accepted MusicBrainz identity. Nothing was applied; check the instance's library management status. |
+| `the staged preview is not ready to apply (…); DroppedNeedle before v3.4 requires an accepted MusicBrainz identity for tag edits` | The album has no accepted MusicBrainz identity and this server predates local-tag editing (v3.4). Resolve the album's identity review (accept the candidate, retry identification, keep-tagged, or reidentify), or upgrade DroppedNeedle to v3.4+ to edit unmatched albums from their local tags. Nothing was staged. |
 | `applying this writes the new name into the tags …` then `aborted` | You answered no to the confirmation, so the staged preview was discarded and nothing changed. |
 | `unknown mode "…" (use save-override or write-once)` | Fix the `--mode` value. |
 | `refusing to delete/import without confirmation; re-run with --yes` | The command ran without a terminal. Pass `--yes` to confirm non-interactively. |
@@ -1075,8 +1085,8 @@ client is tested with `httptest` and each runner with an in-memory fake API.
 | `playlist request` reports unmatched tracks | The album name/artist or the track title does not match MusicBrainz exactly. Fix the tags, request the album in the web UI, or pass `--albums` to request the whole release group. |
 | `MusicBrainz answered 503` or repeated `429` | The client retries with backoff. If it keeps failing, wait a minute and re-run; MusicBrainz allows about one request per second. |
 | `too many albums match …` | The album query was too broad to page through. Refine the query or use `--id`. |
-| `playlist "…" not found` | Check the name (`needlectl playlist relink` matches case-insensitively), or pass the id with `--id`. |
-| `refusing to guess: pass the playlist id with --id` | Several playlists share that name. Copy the id from the listed candidates and use `--id`. |
+| `playlist "…" not found` | Check the name (`needlectl playlist relink` matches case-insensitively among playlists you can edit), or pass the id with `--id`. A read-only shared playlist is ignored. |
+| `playlist "…" matches N editable playlists (…)` / `refusing to guess: pass the playlist id with --id` | Several playlists you can edit share that name. Copy the id from the listed candidates and use `--id`, or rename one; `playlist import` has no `--id` flag, so choose a distinct `--name`. |
 | `playlist relink` reports entries as `unmatched` | Those tracks are not in the DroppedNeedle library yet. Scan the library, then re-run `playlist relink`. |
 | A duplicate entry appears after an interrupted run | The refresh/relink inserts before removing; re-run the command to reconcile. |
 
@@ -1088,9 +1098,11 @@ exports and `~/.needlectl.conf` private.
 
 ## Known limitations
 
-- Playlists are matched by name. `import` uses the first case-insensitive match;
-  `playlist relink` prefers correctness and refuses an ambiguous name, listing the
-  candidates so you can pass `--id`.
+- Playlists are matched by name among those you can edit. When an owned playlist
+  and an editable shared playlist share a name, the owned one wins; read-only
+  shared playlists are ignored. `playlist import` refuses an ambiguous editable
+  name with the matching ids, while `playlist relink`/`request`/`repair-covers`
+  also list the candidates so you can pass `--id`.
 - `album delete` requires an admin account. By default it moves the album's
   files to the recycle bin; `--keep-files` removes only the catalog entry. It
   refuses to act when an album name is ambiguous, so it never deletes the wrong
@@ -1109,7 +1121,8 @@ exports and `~/.needlectl.conf` private.
   library management to be active and write into the audio file tags through the
   server's file organization, so they are staged, confirmed and applied rather
   than applied immediately. Other track-scoped fields (`artist`, `genre`, …) are
-  not exposed as flags yet, and the server's identity gate applies to both.
+  not exposed as flags yet. DroppedNeedle v3.4+ edits unmatched albums from their
+  local tags; older servers require an accepted MusicBrainz identity for both.
 - Duration is stored but not used as a matching guard, so live/remix versions
   with very similar titles could be linked to the wrong file.
 - `import upload` only reports entries that are still `needs_review`;

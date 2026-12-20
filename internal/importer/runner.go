@@ -112,7 +112,10 @@ func (r *Runner) ensurePlaylist(ctx context.Context, name string, result *Result
 		return "", nil, fmt.Errorf("list playlists: %w", err)
 	}
 
-	id := findPlaylistID(summaries, name)
+	id, err := findPlaylistID(summaries, name)
+	if err != nil {
+		return "", nil, err
+	}
 	if id == "" {
 		if r.DryRun {
 			r.info("playlist not found — it would be created")
@@ -275,18 +278,21 @@ func (r *Runner) debug(format string, args ...any) {
 	}
 }
 
-func findPlaylistID(summaries []api.PlaylistSummary, name string) string {
-	target := strings.TrimSpace(name)
-	for _, summary := range summaries {
-		candidate := strings.TrimSpace(summary.Name)
-		if candidate == "" {
-			continue // redacted playlist: no name visible
+func findPlaylistID(summaries []api.PlaylistSummary, name string) (string, error) {
+	matches := api.EditablePlaylists(summaries, name)
+	switch len(matches) {
+	case 0:
+		return "", nil
+	case 1:
+		return matches[0].ID, nil
+	default:
+		ids := make([]string, 0, len(matches))
+		for _, match := range matches {
+			ids = append(ids, match.ID)
 		}
-		if strings.EqualFold(candidate, target) {
-			return summary.ID
-		}
+		return "", fmt.Errorf("playlist %q matches %d editable playlists (%s); rename one or choose a distinct --name",
+			name, len(matches), strings.Join(ids, ", "))
 	}
-	return ""
 }
 
 func linkedCount(adds []Add) int {

@@ -1,6 +1,9 @@
 package api
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // User is the authenticated account returned by the auth endpoints.
 type User struct {
@@ -104,6 +107,48 @@ type PlaylistSummary struct {
 	TrackCount int    `json:"track_count"`
 	IsOwner    bool   `json:"is_owner"`
 	IsRedacted bool   `json:"is_redacted"`
+	// CanEdit reports whether the caller may change the playlist's tracks. It
+	// is absent on servers older than v3.4; nil means the server did not send it.
+	CanEdit *bool `json:"can_edit"`
+}
+
+// Editable reports whether the caller may change the playlist's tracks. Older
+// servers do not send can_edit, and there only an owned playlist is editable.
+func (p PlaylistSummary) Editable() bool {
+	if p.CanEdit != nil {
+		return *p.CanEdit
+	}
+	return p.IsOwner
+}
+
+// EditablePlaylists returns the editable playlists whose names match name
+// case-insensitively. When the caller owns matching playlists they are
+// preferred, so a shared playlist cannot shadow an owned one; otherwise
+// editable shared playlists are returned. Read-only entries are ignored.
+func EditablePlaylists(summaries []PlaylistSummary, name string) []PlaylistSummary {
+	target := strings.TrimSpace(name)
+	if target == "" {
+		return nil
+	}
+
+	var editable, owned []PlaylistSummary
+	for _, summary := range summaries {
+		candidate := strings.TrimSpace(summary.Name)
+		if summary.IsRedacted || candidate == "" || !summary.Editable() {
+			continue
+		}
+		if !strings.EqualFold(candidate, target) {
+			continue
+		}
+		editable = append(editable, summary)
+		if summary.IsOwner {
+			owned = append(owned, summary)
+		}
+	}
+	if len(owned) > 0 {
+		return owned
+	}
+	return editable
 }
 
 type playlistListResponse struct {
@@ -246,7 +291,8 @@ type TagEditField struct {
 	Value     any    `json:"value,omitempty"`
 }
 
-// TagEditPreviewRequest is the body of POST /library/management/tag-edit-previews.
+// TagEditPreviewRequest is the body of POST /library/management/tag-edits
+// (and the legacy /library/management/tag-edit-previews route).
 type TagEditPreviewRequest struct {
 	LocalTrackID             string         `json:"local_track_id"`
 	Mode                     string         `json:"mode"`

@@ -65,75 +65,42 @@ func TestPreviewBlockerMentionsStaleReasons(t *testing.T) {
 	}
 }
 
-func TestIdentitySummary(t *testing.T) {
-	review := "f27d3b91-3520-4d42-88e8-e9d933b8c4df"
-	hold := &api.ManagementHold{Kind: "handing_back", HandingBack: true}
-
-	got := identitySummary(api.LibraryAlbum{
-		IdentityState:   "local_only",
-		ManagementHold:  hold,
-		PendingReviewID: &review,
-	})
-	want := "state local_only · management handing_back · review " + review
-	if got != want {
-		t.Errorf("identitySummary = %q, want %q", got, want)
-	}
-
-	if got := identitySummary(api.LibraryAlbum{}); got != "" {
-		t.Errorf("identitySummary of an empty album = %q, want empty", got)
-	}
-
-	// A hold without a kind says nothing useful and must not render a blank part.
-	if got := identitySummary(api.LibraryAlbum{ManagementHold: &api.ManagementHold{HandingBack: true}}); got != "" {
-		t.Errorf("identitySummary of a kindless hold = %q, want empty", got)
-	}
-}
-
-func TestRenameRefusedErrorExplainsTheIdentityGate(t *testing.T) {
-	reason := "IDENTITY_NOT_ACCEPTED"
-	review := "f27d3b91-3520-4d42-88e8-e9d933b8c4df"
-	editor := &api.TagEditor{IdentityReason: &reason}
-	detail := &api.LibraryAlbum{
-		IdentityState:   "local_only",
-		ManagementHold:  &api.ManagementHold{Kind: "handing_back"},
-		PendingReviewID: &review,
-	}
-
-	err := renameRefusedError("album 楽園 — Fujifabric", editor, detail)
-	if err == nil {
-		t.Fatal("renameRefusedError returned nil")
-	}
-	for _, want := range []string{"album 楽園 — Fujifabric", "IDENTITY_NOT_ACCEPTED", "local_only", "handing_back", review, "resolve the album's identity"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not mention %q", err, want)
+func TestLoadTagEditorAllowsAnUnmatchedAlbum(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v3/library/management/tracks/t-1/tag-editor" {
+			t.Errorf("unexpected path %q", r.URL.Path)
 		}
-	}
-}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"local_track_id": "t-1",
+			"local_album_id": "a-1",
+			"settings_revision": "sr-1",
+			"policy_revision": "pr-1",
+			"accepted_identity": false,
+			"identity_reason": "IDENTITY_NOT_ACCEPTED",
+			"fields": [{"field_name": "album", "scope": "album", "cardinality": "scalar", "current_value": "Elza"}]
+		}`))
+	}))
+	defer server.Close()
 
-func TestRenameRefusedErrorNamesATrackToo(t *testing.T) {
-	err := renameRefusedError("track Disorder — 神崎エルザ", &api.TagEditor{}, nil)
-	if err == nil {
-		t.Fatal("renameRefusedError returned nil")
+	client, err := api.New(server.URL, false)
+	if err != nil {
+		t.Fatalf("api.New returned error: %v", err)
 	}
-	if !strings.Contains(err.Error(), "track Disorder — 神崎エルザ cannot be renamed") {
-		t.Errorf("error %q should name the track", err)
-	}
-}
+	cmd := newRootCommand()
+	cmd.SetContext(context.Background())
+	var out bytes.Buffer
+	printer := output.New(&out, &out, output.Options{})
 
-func TestRenameRefusedErrorWithoutDetailOrReason(t *testing.T) {
-	err := renameRefusedError("album 楽園", &api.TagEditor{}, nil)
-	if err == nil {
-		t.Fatal("renameRefusedError returned nil")
+	editor, err := loadTagEditor(cmd, printer, client, "album Elza", "t-1")
+	if err != nil {
+		t.Fatalf("loadTagEditor returned error: %v", err)
 	}
-	if !strings.Contains(err.Error(), "IDENTITY_NOT_ACCEPTED") {
-		t.Errorf("error %q should fall back to the default reason", err)
+	if editor.AcceptedIdentity {
+		t.Error("AcceptedIdentity = true, want false")
 	}
-	if strings.Contains(err.Error(), "·") {
-		t.Errorf("error %q should not include an empty summary", err)
-	}
-
-	if err := renameRefusedError("album 楽園", nil, nil); err == nil {
-		t.Fatal("renameRefusedError with a nil editor returned nil")
+	if !strings.Contains(out.String(), "local tags") {
+		t.Errorf("output %q does not mention local tags", out.String())
 	}
 }
 

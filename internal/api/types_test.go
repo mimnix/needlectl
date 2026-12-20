@@ -158,3 +158,56 @@ func TestLibraryAlbumReadsIdentityFields(t *testing.T) {
 		t.Errorf("ManagementHold = %+v, want nil", withoutReview.ManagementHold)
 	}
 }
+
+func TestPlaylistSummaryReadsCanEdit(t *testing.T) {
+	var summary PlaylistSummary
+	raw := `{"id":"pl-1","name":"Anime","is_owner":false,"can_edit":true}`
+	if err := json.Unmarshal([]byte(raw), &summary); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if summary.CanEdit == nil || !*summary.CanEdit {
+		t.Errorf("CanEdit = %v, want true", summary.CanEdit)
+	}
+	if !summary.Editable() {
+		t.Error("Editable = false, want true for a shared playlist with can_edit")
+	}
+}
+
+func TestPlaylistSummaryEditableFallsBackToOwnershipWithoutCanEdit(t *testing.T) {
+	if !(&PlaylistSummary{IsOwner: true}).Editable() {
+		t.Error("an owned playlist without can_edit should be editable")
+	}
+	if (&PlaylistSummary{IsOwner: false}).Editable() {
+		t.Error("a shared playlist without can_edit should not be editable")
+	}
+
+	no := false
+	if (&PlaylistSummary{IsOwner: true, CanEdit: &no}).Editable() {
+		t.Error("an explicit can_edit=false should win over ownership")
+	}
+}
+
+func TestEditablePlaylistsPrefersOwnedOverShared(t *testing.T) {
+	yes, no := true, false
+	summaries := []PlaylistSummary{
+		{ID: "shared", Name: "Anime", IsOwner: false, CanEdit: &yes},
+		{ID: "owned", Name: "anime", IsOwner: true, CanEdit: &yes},
+		{ID: "readonly", Name: "Anime", IsOwner: false, CanEdit: &no},
+		{ID: "redacted", Name: "Anime", IsRedacted: true, IsOwner: true},
+	}
+
+	got := EditablePlaylists(summaries, " Anime ")
+	if len(got) != 1 || got[0].ID != "owned" {
+		t.Fatalf("matches = %+v, want only the owned playlist", got)
+	}
+
+	onlyShared := []PlaylistSummary{{ID: "shared", Name: "Anime", CanEdit: &yes}}
+	if got := EditablePlaylists(onlyShared, "Anime"); len(got) != 1 || got[0].ID != "shared" {
+		t.Fatalf("matches = %+v, want the editable shared playlist", got)
+	}
+
+	readOnly := []PlaylistSummary{{ID: "readonly", Name: "Anime", CanEdit: &no}}
+	if got := EditablePlaylists(readOnly, "Anime"); len(got) != 0 {
+		t.Fatalf("matches = %+v, want none for a read-only playlist", got)
+	}
+}

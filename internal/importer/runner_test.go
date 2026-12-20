@@ -3,6 +3,7 @@ package importer
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/mimnix/needlectl/internal/api"
@@ -31,7 +32,7 @@ func (f *fakeAPI) seedPlaylist(name string, tracks ...api.PlaylistTrack) string 
 	detail := &api.PlaylistDetail{ID: id, Name: name, Tracks: tracks}
 	f.reindex(detail)
 	f.details[id] = detail
-	f.playlists = append(f.playlists, api.PlaylistSummary{ID: id, Name: name, TrackCount: len(tracks)})
+	f.playlists = append(f.playlists, api.PlaylistSummary{ID: id, Name: name, TrackCount: len(tracks), IsOwner: true})
 	return id
 }
 
@@ -281,5 +282,52 @@ func TestRunnerSkipsResolutionWhenDisabled(t *testing.T) {
 	}
 	if apiFake.resolveCalls != 0 {
 		t.Errorf("resolveCalls = %d, want 0", apiFake.resolveCalls)
+	}
+}
+
+func TestRunnerPrefersOwnedOverSharedEvenWhenSharedComesFirst(t *testing.T) {
+	matched := testRow("Disorder", "神崎エルザ", "Elza")
+	apiFake := newFakeAPI(libraryTrackFor(matched, "file-1"))
+	sharedID := apiFake.seedPlaylist("Anime")
+	ownedID := apiFake.seedPlaylist("Anime")
+	canEdit := true
+	apiFake.playlists[0].IsOwner = false
+	apiFake.playlists[0].CanEdit = &canEdit
+
+	result, err := (&Runner{API: apiFake, DryRun: true}).Run(context.Background(), "Anime", []playlist.Row{matched})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	if result.PlaylistID != ownedID || result.PlaylistID == sharedID {
+		t.Errorf("PlaylistID = %q, want the owned playlist %q", result.PlaylistID, ownedID)
+	}
+}
+
+func TestRunnerUsesAnEditableSharedPlaylistWhenNoOwnedOneExists(t *testing.T) {
+	matched := testRow("Disorder", "神崎エルザ", "Elza")
+	apiFake := newFakeAPI(libraryTrackFor(matched, "file-1"))
+	sharedID := apiFake.seedPlaylist("Anime")
+	canEdit := true
+	apiFake.playlists[0].IsOwner = false
+	apiFake.playlists[0].CanEdit = &canEdit
+
+	result, err := (&Runner{API: apiFake, DryRun: true}).Run(context.Background(), "Anime", []playlist.Row{matched})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	if result.PlaylistID != sharedID {
+		t.Errorf("PlaylistID = %q, want the shared editable playlist %q", result.PlaylistID, sharedID)
+	}
+}
+
+func TestRunnerRefusesAmbiguousEditablePlaylistNames(t *testing.T) {
+	matched := testRow("Disorder", "神崎エルザ", "Elza")
+	apiFake := newFakeAPI(libraryTrackFor(matched, "file-1"))
+	apiFake.seedPlaylist("Anime")
+	apiFake.seedPlaylist("anime")
+
+	_, err := (&Runner{API: apiFake, DryRun: true}).Run(context.Background(), "Anime", []playlist.Row{matched})
+	if err == nil || !strings.Contains(err.Error(), "matches 2 editable playlists") {
+		t.Fatalf("error = %v, want an ambiguity error", err)
 	}
 }

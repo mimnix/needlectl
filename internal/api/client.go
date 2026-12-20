@@ -461,10 +461,29 @@ func (c *Client) GetTagEditor(ctx context.Context, trackID string) (*TagEditor, 
 }
 
 // CreateTagEditPreview stages metadata changes and returns the job to confirm.
+//
+// DroppedNeedle v3.4 added POST /library/management/tag-edits and v3.5 removed
+// the older /library/management/tag-edit-previews route. Both accept the same
+// body and return the job id, so use the current endpoint and fall back to the
+// legacy route when an older server does not serve it.
 func (c *Client) CreateTagEditPreview(ctx context.Context, request TagEditPreviewRequest) (*PreviewRef, error) {
-	data, err := c.do(ctx, http.MethodPost, "/api/v3/library/management/tag-edit-previews", request)
+	const (
+		currentPath = "/api/v3/library/management/tag-edits"
+		legacyPath  = "/api/v3/library/management/tag-edit-previews"
+	)
+
+	data, err := c.do(ctx, http.MethodPost, currentPath, request)
 	if err != nil {
-		return nil, err
+		var apiErr *Error
+		unsupported := errors.As(err, &apiErr) &&
+			(apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusMethodNotAllowed)
+		if !unsupported {
+			return nil, err
+		}
+		data, err = c.do(ctx, http.MethodPost, legacyPath, request)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var ref PreviewRef
 	if err := json.Unmarshal(data, &ref); err != nil {

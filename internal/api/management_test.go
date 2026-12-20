@@ -131,7 +131,7 @@ func TestCreateTagEditPreviewSendsTheEdit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTagEditPreview returned error: %v", err)
 	}
-	if path != "/api/v3/library/management/tag-edit-previews" {
+	if path != "/api/v3/library/management/tag-edits" {
 		t.Errorf("path = %q", path)
 	}
 	if ref.JobID != "job-1" || ref.PreviewToken != "tok-1" {
@@ -153,6 +153,107 @@ func TestCreateTagEditPreviewSendsTheEdit(t *testing.T) {
 	field := fields[0].(map[string]any)
 	if field["field_name"] != "album" || field["value"] != "Elza (Deluxe)" {
 		t.Errorf("field = %+v", field)
+	}
+}
+
+func TestCreateTagEditPreviewFallsBackToTheLegacyRoute(t *testing.T) {
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/api/v3/library/management/tag-edits":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"NOT_FOUND","message":"Not found","details":null}}`))
+		case "/api/v3/library/management/tag-edit-previews":
+			writeJSON(t, w, PreviewRef{JobID: "job-legacy", PreviewToken: "tok-legacy"})
+		default:
+			t.Errorf("unexpected path %q", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, false)
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+
+	ref, err := client.CreateTagEditPreview(context.Background(), TagEditPreviewRequest{
+		LocalTrackID:             "t-1",
+		Mode:                     TagEditModeSaveOverride,
+		ExpectedSettingsRevision: "sr-1",
+		ExpectedPolicyRevision:   "pr-1",
+		Fields:                   []TagEditField{{FieldName: "album", Value: "Elza (Deluxe)"}},
+		IdempotencyKey:           "key-1",
+	})
+	if err != nil {
+		t.Fatalf("CreateTagEditPreview returned error: %v", err)
+	}
+	if ref.JobID != "job-legacy" || ref.PreviewToken != "tok-legacy" {
+		t.Errorf("ref = %+v", ref)
+	}
+	want := []string{
+		"/api/v3/library/management/tag-edits",
+		"/api/v3/library/management/tag-edit-previews",
+	}
+	if len(paths) != len(want) {
+		t.Fatalf("paths = %v, want %v", paths, want)
+	}
+	for i := range want {
+		if paths[i] != want[i] {
+			t.Errorf("path[%d] = %q, want %q", i, paths[i], want[i])
+		}
+	}
+}
+
+func TestCreateTagEditPreviewFallsBackOnMethodNotAllowed(t *testing.T) {
+	legacyCalled := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v3/library/management/tag-edits" {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if r.URL.Path == "/api/v3/library/management/tag-edit-previews" {
+			legacyCalled = true
+			writeJSON(t, w, PreviewRef{JobID: "job-1", PreviewToken: "tok-1"})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, false)
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+	if _, err := client.CreateTagEditPreview(context.Background(), TagEditPreviewRequest{}); err != nil {
+		t.Fatalf("CreateTagEditPreview returned error: %v", err)
+	}
+	if !legacyCalled {
+		t.Error("the legacy route was not called after a 405")
+	}
+}
+
+func TestCreateTagEditPreviewDoesNotFallBackOnOtherErrors(t *testing.T) {
+	legacyCalled := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v3/library/management/tag-edit-previews" {
+			legacyCalled = true
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"detail":"Invalid edit"}`))
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, false)
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+	if _, err := client.CreateTagEditPreview(context.Background(), TagEditPreviewRequest{}); err == nil {
+		t.Fatal("CreateTagEditPreview returned nil error, want a failure")
+	}
+	if legacyCalled {
+		t.Error("the legacy route was called after a non-routing error")
 	}
 }
 

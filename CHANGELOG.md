@@ -10,6 +10,20 @@ workflow publishes on GitHub.
 
 ## [Unreleased]
 
+### Changed
+
+- Tag edits submit to `POST /api/v3/library/management/tag-edits` (present
+  since DroppedNeedle v3.4 and required by v3.5, where the old route is already
+  gone) and fall back to the legacy `POST /api/v3/library/management/tag-edit-previews`
+  route when an older server does not expose it.
+- `album rename` and `track rename` no longer refuse albums without an accepted
+  MusicBrainz identity: DroppedNeedle v3.4+ edits them from the file's local
+  tags, while older servers still gate those edits.
+- Playlist name lookups consider only playlists the caller can edit, prefer an
+  owned playlist over an editable shared one with the same name, and ignore
+  read-only shared playlists. `playlist import` refuses ambiguous editable names
+  instead of picking the first match.
+
 ## [0.1.0] - 2026-11-19
 
 ### Added

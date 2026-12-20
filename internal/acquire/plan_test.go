@@ -365,3 +365,27 @@ func TestRunnerTrackModeDryRunSendsNothing(t *testing.T) {
 		t.Errorf("dry run sent track=%d album=%d", len(fake.trackReqs), len(fake.requests))
 	}
 }
+
+func TestPlaylistIDPrefersOwnedAndIgnoresReadOnlySharedPlaylists(t *testing.T) {
+	canEdit, readOnly := true, false
+	runner := &Runner{API: &fakeAPI{playlists: []api.PlaylistSummary{
+		{ID: "shared-readonly", Name: "Classic Rock", CanEdit: &readOnly},
+		{ID: "shared-edit", Name: "Classic Rock", CanEdit: &canEdit},
+		{ID: "owned", Name: "Classic Rock", IsOwner: true},
+	}}}
+
+	got, err := runner.playlistID(context.Background(), Target{Name: "Classic Rock"})
+	if err != nil {
+		t.Fatalf("playlistID returned error: %v", err)
+	}
+	if got != "owned" {
+		t.Errorf("playlistID = %q, want the owned playlist", got)
+	}
+
+	runner.API = &fakeAPI{playlists: []api.PlaylistSummary{
+		{ID: "shared-readonly", Name: "Classic Rock", CanEdit: &readOnly},
+	}}
+	if _, err := runner.playlistID(context.Background(), Target{Name: "Classic Rock"}); err == nil {
+		t.Fatal("playlistID selected a read-only shared playlist")
+	}
+}

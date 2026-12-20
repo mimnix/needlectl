@@ -406,16 +406,7 @@ func (r *Runner) playlistID(ctx context.Context, target Target) (string, error) 
 		return "", fmt.Errorf("list playlists: %w", err)
 	}
 
-	var matches []api.PlaylistSummary
-	for _, summary := range summaries {
-		candidate := strings.TrimSpace(summary.Name)
-		if candidate == "" {
-			continue // redacted playlist: no name visible
-		}
-		if strings.EqualFold(candidate, name) {
-			matches = append(matches, summary)
-		}
-	}
+	matches := api.EditablePlaylists(summaries, name)
 
 	switch len(matches) {
 	case 0:
